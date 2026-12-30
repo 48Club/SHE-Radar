@@ -141,7 +141,7 @@ func captureAtBlock(c *client, n uint64, hash string) (*liveSnapshot, error) {
 	return &liveSnapshot{snap: s, blockHash: hash, rpc: c}, nil
 }
 
-func capture() (Market, error) {
+func capture(coordinated bool) (Market, error) {
 	url := os.Getenv("YIELD_RADAR_RPC")
 	if url == "" {
 		return Market{}, fmt.Errorf("set YIELD_RADAR_RPC")
@@ -155,6 +155,13 @@ func capture() (Market, error) {
 	if err != nil {
 		return Market{}, err
 	}
+	// Coordinated readers must verify the final hash after reading all
+	// companion state. This provisional version is never accepted as standalone.
+	if coordinated {
+		w := market(l)
+		w.Version = "she.market.v1.pending-hash"
+		return w, nil
+	}
 	var end struct{ Hash string }
 	if err = c.rpc("eth_getBlockByNumber", []any{fmt.Sprintf("0x%x", l.snap.block), false}, &end); err != nil || end.Hash != l.blockHash {
 		return Market{}, fmt.Errorf("block changed or unavailable")
@@ -162,8 +169,8 @@ func capture() (Market, error) {
 	return market(l), nil
 }
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "--once" {
-		w, err := capture()
+	if len(os.Args) == 2 && (os.Args[1] == "--once" || os.Args[1] == "--coordinated") {
+		w, err := capture(os.Args[1] == "--coordinated")
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -173,7 +180,7 @@ func main() {
 		return
 	}
 	http.HandleFunc("GET /v1/snapshot", func(w http.ResponseWriter, r *http.Request) {
-		x, err := capture()
+		x, err := capture(false)
 		if err != nil {
 			http.Error(w, "snapshot unavailable", 503)
 			return
